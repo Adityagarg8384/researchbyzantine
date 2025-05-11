@@ -5,6 +5,8 @@
 High-level support for federated learning with Flower and PyTorch.
 """
 
+#Krum
+
 import logging
 from collections import OrderedDict
 from typing import Dict, List
@@ -40,11 +42,11 @@ class FlowerClient:
         self.set_parameters(parameters)
 
         # Handle malicious clients with gradient manipulations
-        malicious_client_ids = [0,1,2]
+        malicious_client_ids = [0,1,2,3,4,5,6,7,8]
         if client_id in malicious_client_ids and flag == 0:
             logging.info(f"Client {client_id} performing gradient manipulation")
             for param in self.model.state_dict().values():
-                param.data += torch.randn_like(param) * 0.2
+                param.data += torch.randn_like(param) * 0.6
 
         # Set hyperparameters
         lr, momentum, epochs = 0.01, 0.9, 1

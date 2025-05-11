@@ -5,6 +5,8 @@
 high level support for doing this and that.
 """
 
+#Weighted aggregation
+
 import logging
 from collections import OrderedDict
 from typing import Dict, List
@@ -23,20 +25,19 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 class FlowerClient(fl.client.NumPyClient):
     def __init__(self, trainloader, valloader, num_classes) -> None:
         super().__init__()
-
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.trainloader = trainloader
         self.valloader = valloader
 
-        self.model = SmallCNN(num_classes)
+        self.model = SmallCNN(num_classes).to(self.device)
 
-        self.device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
         logging.info(f"FlowerClient initialized with device {self.device}")
 
     def set_parameters(self, parameters):
         params_dict = zip(self.model.state_dict().keys(), parameters)
-        state_dict = OrderedDict({k: torch.Tensor(v) for k, v in params_dict})
-        self.model.load_state_dict(state_dict, strict=True)
+        state_dict = OrderedDict({k: torch.Tensor(v).to(self.device) for k, v in params_dict})
+        self.model.load_state_dict(state_dict, strict=False)
         logging.info("Model parameters set")
 
     def get_parameters(self, config: Dict[str, Scalar]):
@@ -48,11 +49,11 @@ class FlowerClient(fl.client.NumPyClient):
         self.set_parameters(parameters)
 
         # Handle malicious clients with gradient manipulations
-        malicious_client_ids = [0, 1, 2]
+        malicious_client_ids = [0,1,2,3,4,5,6,7,8]
         if client_id in malicious_client_ids:
             logging.info(f"Client {client_id} performing gradient manipulation")
             for param in self.model.state_dict().values():
-                param.data += torch.randn_like(param) * 0.2
+                param.data += torch.randn_like(param) * 0.6
                 # param.data= param.data*20
 
         # Set hyperparameters
@@ -71,7 +72,6 @@ class FlowerClient(fl.client.NumPyClient):
         logging.info(f"Evaluation completed with loss={loss}, accuracy={accuracy}")
         return loss, accuracy
 
-
 def collect_client_weights(trainloaders, valloaders, global_model_parameters, num_classes):
     """
     Collects the weights of each client after training.
@@ -81,16 +81,9 @@ def collect_client_weights(trainloaders, valloaders, global_model_parameters, nu
     conv1_weight, conv1_bias, conv2_weight, conv2_bias = [], [], [], []
     fc1_weight, fc1_bias, fc2_weight, fc2_bias = [], [], [], []
 
-    with concurrent.futures.ThreadPoolExecutor() as executor:
-        futures = []
-        for trainloader, valloader in zip(trainloaders, valloaders):
-            futures.append(executor.submit(train_single_client, client_id, trainloader, valloader, global_model_parameters, num_classes))
-            client_id += 1
-
-        results = [future.result() for future in concurrent.futures.as_completed(futures)]
-
-    # Extract weights and clients from the results
-    for client, weights in results:
+    # Sequential processing instead of parallel
+    for trainloader, valloader in zip(trainloaders, valloaders):
+        client, weights = train_single_client(client_id, trainloader, valloader, global_model_parameters, num_classes)
         clients.append(client)
         conv1_weight.append(weights.get('conv1.weight'))
         conv1_bias.append(weights.get('conv1.bias'))
@@ -100,6 +93,7 @@ def collect_client_weights(trainloaders, valloaders, global_model_parameters, nu
         fc1_bias.append(weights.get('fc1.bias'))
         fc2_weight.append(weights.get('fc2.weight'))
         fc2_bias.append(weights.get('fc2.bias'))
+        client_id += 1
 
     return conv1_weight, conv1_bias, conv2_weight, conv2_bias, fc1_weight, fc1_bias, fc2_weight, fc2_bias, clients
 
@@ -126,11 +120,13 @@ def compute_cosine_similarity(n, conv1_weight, conv2_weight, fc1_weight, fc2_wei
     average, sumarray = [0.0 for _ in range(n)], [0.0 for _ in range(n)]
     totalsum = 0
 
+    device = conv1_weight[0].device
+
     for i in range(n):
-        cosine_similarity1 = F.cosine_similarity(conv1_weight[i].view(-1), torch.tensor(global_model_parameters[0]).view(-1), dim=0)
-        cosine_similarity2 = F.cosine_similarity(conv2_weight[i].view(-1), torch.tensor(global_model_parameters[2]).view(-1), dim=0)
-        cosine_similarity_fc1 = F.cosine_similarity(fc1_weight[i].view(-1), torch.tensor(global_model_parameters[4]).view(-1), dim=0)
-        cosine_similarity_fc2 = F.cosine_similarity(fc2_weight[i].view(-1), torch.tensor(global_model_parameters[6]).view(-1), dim=0)
+        cosine_similarity1 = F.cosine_similarity(conv1_weight[i].view(-1).to(device), torch.tensor(global_model_parameters[0]).view(-1).to(device), dim=0)
+        cosine_similarity2 = F.cosine_similarity(conv2_weight[i].view(-1).to(device), torch.tensor(global_model_parameters[2]).view(-1).to(device), dim=0)
+        cosine_similarity_fc1 = F.cosine_similarity(fc1_weight[i].view(-1).to(device), torch.tensor(global_model_parameters[4]).view(-1).to(device), dim=0)
+        cosine_similarity_fc2 = F.cosine_similarity(fc2_weight[i].view(-1).to(device), torch.tensor(global_model_parameters[6]).view(-1).to(device), dim=0)
 
         conv1_matrix[i], conv2_matrix[i], fc1_matrix[i], fc2_matrix[i] = cosine_similarity1, cosine_similarity2, cosine_similarity_fc1, cosine_similarity_fc2
         average[i] = (cosine_similarity1 + cosine_similarity2 + cosine_similarity_fc1 + cosine_similarity_fc2).item() / 4
@@ -170,6 +166,8 @@ def train_grad(trainloaders, valloaders, num_classes):
     prevstd=1
     e=[]
     ac=[]
+    print(torch.cuda.is_available())  # Should return True
+    print(torch.version.cuda)   
 
     for iteration in range(40):
         logging.info(f"Starting iteration {iteration + 1}/2")
@@ -197,7 +195,7 @@ def train_grad(trainloaders, valloaders, num_classes):
         # # torch.s
         # average= torch.sort(average)
         # average= average[::-1]
-        threshold=threshold+0.02
+        threshold=threshold+0.04
         print(threshold)
         if(threshold>=0.8):
             threshold= 0.8

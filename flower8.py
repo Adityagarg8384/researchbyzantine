@@ -4,6 +4,7 @@
 """
 high level support for doing this and that.
 """
+#FedAvg
 
 import logging
 from collections import OrderedDict
@@ -48,11 +49,11 @@ class FlowerClient(fl.client.NumPyClient):
         self.set_parameters(parameters)
 
         # Handle malicious clients with gradient manipulations
-        malicious_client_ids = [0, 1, 2]
+        malicious_client_ids = [0, 1, 2,3,4,5,6,7,8]
         if client_id in malicious_client_ids:
             logging.info(f"Client {client_id} performing gradient manipulation")
             for param in self.model.state_dict().values():
-                param.data += torch.randn_like(param) * 0.4
+                param.data += torch.randn_like(param) * 0.6
                 # param.data= param.data*20
 
         # Set hyperparameters
@@ -126,11 +127,13 @@ def compute_cosine_similarity(n, conv1_weight, conv2_weight, fc1_weight, fc2_wei
     average, sumarray = [0.0 for _ in range(n)], [0.0 for _ in range(n)]
     totalsum = 0
 
+    device = conv1_weight[0].device
+
     for i in range(n):
-        cosine_similarity1 = F.cosine_similarity(conv1_weight[i].view(-1), torch.tensor(global_model_parameters[0]).view(-1), dim=0)
-        cosine_similarity2 = F.cosine_similarity(conv2_weight[i].view(-1), torch.tensor(global_model_parameters[2]).view(-1), dim=0)
-        cosine_similarity_fc1 = F.cosine_similarity(fc1_weight[i].view(-1), torch.tensor(global_model_parameters[4]).view(-1), dim=0)
-        cosine_similarity_fc2 = F.cosine_similarity(fc2_weight[i].view(-1), torch.tensor(global_model_parameters[6]).view(-1), dim=0)
+        cosine_similarity1 = F.cosine_similarity(conv1_weight[i].view(-1).to(device), torch.tensor(global_model_parameters[0]).view(-1).to(device), dim=0)
+        cosine_similarity2 = F.cosine_similarity(conv2_weight[i].view(-1).to(device), torch.tensor(global_model_parameters[2]).view(-1).to(device), dim=0)
+        cosine_similarity_fc1 = F.cosine_similarity(fc1_weight[i].view(-1).to(device), torch.tensor(global_model_parameters[4]).view(-1).to(device), dim=0)
+        cosine_similarity_fc2 = F.cosine_similarity(fc2_weight[i].view(-1).to(device), torch.tensor(global_model_parameters[6]).view(-1).to(device), dim=0)
 
         conv1_matrix[i], conv2_matrix[i], fc1_matrix[i], fc2_matrix[i] = cosine_similarity1, cosine_similarity2, cosine_similarity_fc1, cosine_similarity_fc2
         average[i] = (cosine_similarity1 + cosine_similarity2 + cosine_similarity_fc1 + cosine_similarity_fc2).item() / 4
@@ -197,7 +200,7 @@ def train_grad(trainloaders, valloaders, num_classes):
         # # torch.s
         # average= torch.sort(average)
         # average= average[::-1]
-        threshold=threshold+0.02
+        # threshold=threshold+0.02
         print(threshold)
         # if(threshold>=0.8):
         #     threshold= 0.8

@@ -8,10 +8,12 @@ import logging
 import torch
 from torchvision.transforms import ToTensor, Normalize, Compose
 from torchvision.datasets import CIFAR10
-from torch.utils.data import random_split, DataLoader
+from torch.utils.data import random_split, DataLoader,  Subset
 import random
 import numpy as np
 import matplotlib.pyplot as plt
+from collections import defaultdict 
+
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -69,56 +71,185 @@ def prepare_adversarial_test_data(testset, epsilon=1):
 
     return adversarial_test_data
 
-def preparedatasets2(num_clients: int, batch_size: int, val_ratio: float = 0.1, epsilon: float = 0.1, attack_clients_ratio: float = 0.2):
-    """
-    Partition the CIFAR-10 dataset among clients, applying adversarial attacks to a subset of clients.
-    """
-    logging.info(f"Preparing dataset for {num_clients} clients with batch size {batch_size} and validation ratio {val_ratio}")
+def preparedatasets2(num_clients: int, batch_size: int, val_ratio: float = 0.1):
+    import matplotlib.pyplot as plt
+    from collections import defaultdict, Counter
+    import random
+    import numpy as np
+    from torch.utils.data import DataLoader, random_split, Subset
+    import torch
+
+    logging.info(f"Preparing IID dataset for {num_clients} clients with batch size {batch_size} and validation ratio {val_ratio}")
+
+    # Load CIFAR-10 dataset
     trainset, testset = get_cifar()
 
-    num_images = len(trainset) // num_clients
-    remainder = len(trainset) % num_clients
+    # Group data by class
+    class_to_indices = defaultdict(list)
+    for idx, label in enumerate(trainset.targets):
+        class_to_indices[label].append(idx)
 
-    logging.info(f"Each client will have approximately {num_images} images, with {remainder} images distributed to some clients")
+    # Equal distribution of samples for each client
+    client_indices = [[] for _ in range(num_clients)]
+    for class_id, indices in class_to_indices.items():
+        random.shuffle(indices)  # Shuffle indices for randomness
 
-    partition_lengths = [num_images] * num_clients
-    for i in range(remainder):
-        partition_lengths[i] += 1
+        # Split class indices equally among clients
+        num_samples_per_client = len(indices) // num_clients
+        for client_id in range(num_clients):
+            client_indices[client_id].extend(indices[client_id * num_samples_per_client:(client_id + 1) * num_samples_per_client])
 
-    trainsets = random_split(trainset, partition_lengths, torch.Generator().manual_seed(2023))
-    logging.info(f"Train dataset partitioned into {num_clients} subsets")
+    trainloaders = []
+    valloaders = []
+    class_distributions = np.zeros((num_clients, 10))  # CIFAR-10 has 10 classes
 
-    # Determine which clients will get adversarial data
-    adversarial_clients = []  # Hardcoded for demonstration; can be randomized
-    logging.info(f"Adversarial attack will be applied to clients: {adversarial_clients}")
+    for client_id, indices in enumerate(client_indices):
+        logging.info(f"Preparing data for client {client_id}")
+
+        # Count samples per class for visualization
+        client_labels = [trainset.targets[idx] for idx in indices]
+        class_counts = Counter(client_labels)
+        for class_id, count in class_counts.items():
+            class_distributions[client_id, class_id] = count
+
+        # Split client's data into training and validation sets
+        num_total = len(indices)
+        num_val = int(val_ratio * num_total)
+        num_train = num_total - num_val
+        train_indices, val_indices = random_split(indices, [num_train, num_val], torch.Generator().manual_seed(2023))
+
+        train_subset = Subset(trainset, train_indices)
+        val_subset = Subset(trainset, val_indices)
+
+        # Create DataLoaders
+        trainloader = DataLoader(train_subset, batch_size=batch_size, shuffle=True, num_workers=0)
+        valloader = DataLoader(val_subset, batch_size=batch_size, shuffle=False, num_workers=0)
+
+        trainloaders.append(trainloader)
+        valloaders.append(valloader)
+
+        logging.info(f"Client {client_id}: {num_train} training samples, {num_val} validation samples")
+
+    # Prepare test DataLoader
+    testloader = DataLoader(testset, batch_size=128, shuffle=False)
+    logging.info("Test dataset prepared")
+
+    # Plot Data Distribution
+    fig, ax = plt.subplots(figsize=(14, 7))
+    x = np.arange(num_clients)
+    bottom = np.zeros(num_clients)  # To stack the bar segments
+
+    colors = plt.cm.tab10(range(10))  # Use 'tab10' colormap for 10 classes
+    for class_id in range(10):
+        ax.bar(x, class_distributions[:, class_id], bottom=bottom, label=f"Class {class_id}", color=colors[class_id])
+        bottom += class_distributions[:, class_id]  # Update bottom for stacking
+
+    ax.set_xlabel('Clients')
+    ax.set_ylabel('Number of Instances')
+    ax.set_title('IID Data Distribution Across Clients')
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"{i + 1}" for i in range(num_clients)])
+    ax.legend(title="Classes", bbox_to_anchor=(1.05, 1), loc='upper left')
+    plt.tight_layout()
+    plt.show()
+
+    return trainloaders, valloaders, testloader
+
+
+
+import torch
+import logging
+from torch.utils.data import random_split, DataLoader
+import matplotlib.pyplot as plt
+import numpy as np
+from collections import defaultdict
+
+import torch
+import logging
+from torch.utils.data import random_split, DataLoader
+import matplotlib.pyplot as plt
+import numpy as np
+from collections import defaultdict
+
+def preparedatasets2_non_iid(num_clients: int, batch_size: int, val_ratio: float = 0.1, epsilon: float = 0.1, attack_clients_ratio: float = 0.2):
+    """
+    Partition the CIFAR-10 dataset among clients in a non-iid fashion, ensuring each client gets data from all classes with varying amounts,
+    and applying adversarial attacks to a subset of clients. The data distribution is deterministic.
+    """
+    logging.info(f"Preparing non-iid dataset for {num_clients} clients with batch size {batch_size} and validation ratio {val_ratio}")
+    trainset, testset = get_cifar()
+
+    # Get class indices
+    class_indices = defaultdict(list)
+    for idx, (_, label) in enumerate(trainset):
+        class_indices[label].append(idx)
+
+    # Shuffle indices for each class (deterministic seed for reproducibility)
+    for label in class_indices:
+        np.random.seed(2023)
+        np.random.shuffle(class_indices[label])
+
+    # Allocate data to clients in a non-iid manner (each client gets data from all classes with varying amounts)
+    client_data_indices = [[] for _ in range(num_clients)]
+    np.random.seed(2023)  # Set seed for deterministic proportions
+    for label in range(10):  # CIFAR-10 has 10 classes
+        num_samples_per_class = len(class_indices[label])
+        proportions = np.random.dirichlet(np.ones(num_clients))  # Generate proportions for each client
+        split_indices = (proportions * num_samples_per_class).astype(int)
+
+        current_index = 0
+        for client_id in range(num_clients):
+            client_data_indices[client_id].extend(class_indices[label][current_index:current_index + split_indices[client_id]])
+            current_index += split_indices[client_id]
+
+    trainsets = [torch.utils.data.Subset(trainset, indices) for indices in client_data_indices]
+    logging.info(f"Train dataset partitioned into {num_clients} subsets in a non-iid fashion")
 
     trainloaders = []
     valloaders = []
 
     for idx, subset in enumerate(trainsets):
-        logging.info(f"Current index is : {idx}")
         num_total = len(subset)
         num_val = int(val_ratio * num_total)
         num_train = num_total - num_val
         train_subset, val_subset = random_split(subset, [num_train, num_val], torch.Generator().manual_seed(2023))
-
-        # Apply adversarial attack if needed
-        if idx in adversarial_clients:
-            logging.info(f"Client {idx}: Applying adversarial attack")
-            train_subset = prepare_adversarial_data(train_subset, epsilon=epsilon)
 
         trainloader = DataLoader(train_subset, batch_size=batch_size, shuffle=True, num_workers=0)
         valloader = DataLoader(val_subset, batch_size=batch_size, shuffle=False, num_workers=0)
 
         trainloaders.append(trainloader)
         valloaders.append(valloader)
-        logging.info(f"Client {idx}: {num_train} training samples, {num_val} validation samples")
+        logging.info(f"{idx}: {num_train} training samples, {num_val} validation samples")
 
-    globaltrainloader= DataLoader(trainset, batch_size, num_workers=1)
+    globaltrainloader = DataLoader(trainset, batch_size, num_workers=1)
     testloader = DataLoader(testset, batch_size=128)
     logging.info("Test dataset prepared")
 
-    return trainloaders, valloaders, testloader, globaltrainloader
+    # Visualize the class distribution per client
+    class_distributions = np.zeros((10, num_clients))
+    for client_id, indices in enumerate(client_data_indices):
+        for idx in indices:
+            _, label = trainset[idx]
+            class_distributions[label, client_id] += 1
+
+    plt.figure(figsize=(14, 7))
+    colors = plt.cm.tab10(np.linspace(0, 1, 10))
+    for class_id in range(10):
+        plt.bar(np.arange(num_clients), class_distributions[class_id], bottom=np.sum(class_distributions[:class_id], axis=0),
+                color=colors[class_id], label=f'Class {class_id}')
+
+    plt.xlabel('Clients')
+    plt.ylabel('Instances')
+    plt.title('Non-IID Data Distribution Across Clients')
+    plt.xticks(range(num_clients), [f'{i+1}' for i in range(num_clients)])
+    plt.legend(title="Classes", bbox_to_anchor=(1.05, 1), loc='upper left')
+    plt.tight_layout()
+    plt.show()
+
+    return trainloaders, valloaders, testloader
+
+
+
 
 # ------------------------------- Visualization ------------------------------- #
 
@@ -164,4 +295,5 @@ if __name__ == "__main__":
     testset = CIFAR10("./data", train=False, download=True, transform=Compose([ToTensor(), Normalize((0.5, 0.5, 0.5), (0.5, 0.5, 0.5))]))  # Test dataset
 
     # Evaluate on adversarial test data
-    evaluate_with_adversarial_test_data(model, testset, epsilon=0.1)
+    preparedatasets2_non_iid(30,30)
+    # evaluate_with_adversarial_test_data(model, testset, epsilon=0.1)

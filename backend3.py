@@ -12,7 +12,7 @@ import flwr as fl
 from flower import generate_client_fn
 from server import get_on_fit_config, get_evaluate_fn
 from datasets import preparedatasets
-from datasets2 import preparedatasets2
+from datasets2 import preparedatasets2, preparedatasets2_non_iid
 from omegaconf import DictConfig, OmegaConf
 import hydra
 from hydra.utils import instantiate
@@ -22,8 +22,10 @@ import numpy as np
 import matplotlib.pyplot as plt
 from torchvision.utils import make_grid
 # from flower4 import train_grad
-from flower7 import train_grad
-from flower8 import train_grad
+# from flower5 import train_grad
+# from flower7 import train_grad
+# from flower8 import train_grad
+from flower10 import train_grad
 
 
 app = Flask(__name__)
@@ -49,14 +51,14 @@ def start_simulation():
     print(data)
     train = []
     # trainloaders, validationloaders, testloader = preparedatasets(10, 10)
-    trainloaders, validationloaders, testloader, globaltrainloader = preparedatasets2(10, 10)
+    trainloaders, validationloaders, testloader = preparedatasets2(30, 30)
 
-    client_fn = generate_client_fn(trainloaders, validationloaders, 10)
+    client_fn = generate_client_fn(trainloaders, validationloaders, 30)
     print("Client generated successfully")
     print("Generating Strategy")
     print(len(trainloaders))
 
-    train_grad(trainloaders, validationloaders, 10)
+    train_grad(trainloaders, validationloaders, 30)
 
     
 def get_history():
