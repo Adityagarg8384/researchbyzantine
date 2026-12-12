@@ -21,11 +21,11 @@ import re
 import numpy as np
 import matplotlib.pyplot as plt
 from torchvision.utils import make_grid
-# from flower4 import train_grad
+from flower4 import train_grad
 # from flower5 import train_grad
 # from flower7 import train_grad
 # from flower8 import train_grad
-from flower10 import train_grad
+# from flower10 import train_grad
 
 
 app = Flask(__name__)
